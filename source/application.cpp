@@ -56,7 +56,7 @@ VkPipeline pipeline = VK_NULL_HANDLE;
 bool createPipeline() {
 	auto& context = graphics::internal::context;
 
-	const VkDescriptorSetLayoutBinding ubo_binding = {
+	constexpr VkDescriptorSetLayoutBinding ubo_binding = {
 		.binding = 0,
 		.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
 		.descriptorCount = 1,
@@ -75,7 +75,7 @@ bool createPipeline() {
 		return false;
 	}
 
-	const VkPipelineLayoutCreateInfo pipeline_layout_info = {
+	constexpr VkPipelineLayoutCreateInfo pipeline_layout_info = {
 		.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
 		.setLayoutCount = 1,
 		.pSetLayouts = &descriptor_set_layout,
@@ -108,13 +108,13 @@ bool createPipeline() {
 		},
 	};
 
-	const VkVertexInputBindingDescription vertex_binding = {
+	constexpr VkVertexInputBindingDescription vertex_binding = {
 		.binding = 0,
 		.stride = sizeof(Vertex),
 		.inputRate = VK_VERTEX_INPUT_RATE_VERTEX,
 	};
 
-	const VkVertexInputAttributeDescription vertex_attributes[2] = {
+	constexpr VkVertexInputAttributeDescription vertex_attributes[2] = {
 		{
 			.location = 0,
 			.binding = 0,
@@ -137,18 +137,18 @@ bool createPipeline() {
 		.pVertexAttributeDescriptions = vertex_attributes,
 	};
 
-	const VkPipelineInputAssemblyStateCreateInfo input_assembly = {
+	constexpr VkPipelineInputAssemblyStateCreateInfo input_assembly = {
 		.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
 		.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
 	};
 
-	const VkPipelineViewportStateCreateInfo viewport_state = {
+	constexpr VkPipelineViewportStateCreateInfo viewport_state = {
 		.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
 		.viewportCount = 1,
 		.scissorCount = 1,
 	};
 
-	const VkDynamicState dynamic_states[2] = {
+	constexpr VkDynamicState dynamic_states[2] = {
 		VK_DYNAMIC_STATE_VIEWPORT,
 		VK_DYNAMIC_STATE_SCISSOR,
 	};
@@ -159,7 +159,7 @@ bool createPipeline() {
 		.pDynamicStates = dynamic_states,
 	};
 
-	const VkPipelineRasterizationStateCreateInfo rasterization = {
+	constexpr VkPipelineRasterizationStateCreateInfo rasterization = {
 		.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
 		.polygonMode = VK_POLYGON_MODE_FILL,
 		.cullMode = VK_CULL_MODE_NONE,
@@ -167,20 +167,20 @@ bool createPipeline() {
 		.lineWidth = 1.0f,
 	};
 
-	const VkPipelineMultisampleStateCreateInfo multisample = {
+	constexpr VkPipelineMultisampleStateCreateInfo multisample = {
 		.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
 		.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
 	};
 
 	// пиксель рисуется, только если он ближе к камере, чем то, что уже нарисовано
-	const VkPipelineDepthStencilStateCreateInfo depth_stencil = {
+	constexpr VkPipelineDepthStencilStateCreateInfo depth_stencil = {
 		.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
 		.depthTestEnable = VK_TRUE,
 		.depthWriteEnable = VK_TRUE,
 		.depthCompareOp = VK_COMPARE_OP_LESS,
 	};
 
-	const VkPipelineColorBlendAttachmentState blend_attachment = {
+	constexpr VkPipelineColorBlendAttachmentState blend_attachment = {
 		.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
 		                  VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
 	};
@@ -223,7 +223,6 @@ bool createPipeline() {
 	return true;
 }
 
-// ------------------------------------------------------------------------------------------------------------
 // ОБЪЕКТЫ
 
 // данные, которые видит вершинный шейдер
@@ -364,7 +363,7 @@ bool addNewObject() {
 
 	// берём первое свободное место (объекты можно удалять, поэтому ищем)
 	int slot = -1;
-	for (int s = 0; s < int(max_objects) && slot < 0; ++s) {
+	for (int s = 0; s < static_cast<int>(max_objects) && slot < 0; ++s) {
 		bool taken = false;
 		for (const auto& other : objects) {
 			if (other.slot == s) {
@@ -399,13 +398,13 @@ void removeObject(size_t index) {
 	vkFreeDescriptorSets(context.device, descriptor_pool, 1, &object.descriptor_set);
 	graphics::destroyBuffer(object.uniform_buffer);
 
-	objects.erase(objects.begin() + std::ptrdiff_t(index));
+	objects.erase(objects.begin() + static_cast<std::ptrdiff_t>(index));
 }
 
 bool createScene() {
 	auto& context = graphics::internal::context;
 
-	const VkDescriptorPoolSize pool_size = {
+	constexpr VkDescriptorPoolSize pool_size = {
 		.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
 		.descriptorCount = max_objects,
 	};
@@ -473,7 +472,6 @@ void shutdown() {
 void update(double time) {
 	auto& context = graphics::internal::context;
 
-	// ---------------------------------------------------------------------------------------------------
 	// ИНТЕРФЕЙС
 
 	static int selected = 0; // какой объект сейчас редактируем
@@ -507,12 +505,12 @@ void update(double time) {
 	}
 
 	// добавление и удаление объектов
-	ImGui::Text("Objects: %d / %u", int(objects.size()), max_objects);
+	ImGui::Text("Objects: %d / %u", static_cast<int>(objects.size()), max_objects);
 
 	ImGui::BeginDisabled(objects.size() >= max_objects);
 	if (ImGui::Button("Add object")) {
 		if (addNewObject()) {
-			selected = int(objects.size()) - 1;
+			selected = static_cast<int>(objects.size()) - 1;
 		}
 	}
 	ImGui::EndDisabled();
@@ -521,15 +519,15 @@ void update(double time) {
 
 	ImGui::BeginDisabled(objects.size() <= 1);
 	if (ImGui::Button("Remove selected")) {
-		removeObject(size_t(selected));
-		if (selected >= int(objects.size())) {
-			selected = int(objects.size()) - 1;
+		removeObject(static_cast<size_t>(selected));
+		if (selected >= static_cast<int>(objects.size())) {
+			selected = static_cast<int>(objects.size()) - 1;
 		}
 	}
 	ImGui::EndDisabled();
 
 	if (objects.size() > 1) {
-		ImGui::SliderInt("Object", &selected, 0, int(objects.size()) - 1);
+		ImGui::SliderInt("Object", &selected, 0, static_cast<int>(objects.size()) - 1);
 	}
 	Object& object = objects[selected];
 
@@ -559,7 +557,6 @@ void update(double time) {
 		ImGui::ShowDemoWindow(&show_demo);
 	}
 
-	// ---------------------------------------------------------------------------------------------------
 	// АНИМАЦИЯ
 
 	static double last_time = time;
@@ -567,23 +564,22 @@ void update(double time) {
 	last_time = time;
 
 	if (animation_playing) {
-		animation_time += dt * double(animation_speed);
+		animation_time += dt * static_cast<double>(animation_speed);
 	}
 
 	for (auto& o : objects) {
 		// траектория - смесь окружности в плоскости XZ и колебаний по высоте Y с удвоенной частотой
 		o.anim_position = glm::vec3(0.0f);
 		if (o.follow_path) {
-			const float t = float(animation_time) * o.path_speed;
+			const float t = static_cast<float>(animation_time) * o.path_speed;
 			o.anim_position = glm::vec3(o.path_radius * std::cos(t),
 			                            o.path_height * std::sin(2.0f * t),
 			                            o.path_radius * std::sin(t));
 		}
 
-		o.anim_rotation = o.spin ? o.spin_speed * float(animation_time) : glm::vec3(0.0f);
+		o.anim_rotation = o.spin ? o.spin_speed * static_cast<float>(animation_time) : glm::vec3(0.0f);
 	}
 
-	// ----------------------------------------------------------------------------------------------
 	// КАМЕРА И ПРОЕКЦИЯ
 
 	// камера стоит на оси Z на расстоянии camera_distance и смотрит в центр сцены
@@ -591,8 +587,8 @@ void update(double time) {
 	                          glm::vec3(0.0f, 0.0f, 0.0f),
 	                          glm::vec3(0.0f, 1.0f, 0.0f));
 
-	const float aspect = float(context.swapchain_extent.width) /
-	                     float(context.swapchain_extent.height);
+	const float aspect = static_cast<float>(context.swapchain_extent.width) /
+	                     static_cast<float>(context.swapchain_extent.height);
 
 	if (projection_mode == 0) {
 		// вид в перспективе: угол обзора, отношение сторон окна, ближняя и дальняя границы.
@@ -623,7 +619,7 @@ void render(const graphics::internal::FrameData& fd) {
 		graphics::uploadBuffer(object.uniform_buffer, &data, sizeof(data));
 	}
 
-	const VkCommandBufferBeginInfo begin = {
+	constexpr VkCommandBufferBeginInfo begin = {
 		.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
 		.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
 	};
@@ -649,8 +645,8 @@ void render(const graphics::internal::FrameData& fd) {
 	const VkViewport viewport = {
 		.x = 0.0f,
 		.y = 0.0f,
-		.width = float(context.swapchain_extent.width),
-		.height = float(context.swapchain_extent.height),
+		.width = static_cast<float>(context.swapchain_extent.width),
+		.height = static_cast<float>(context.swapchain_extent.height),
 		.minDepth = 0.0f,
 		.maxDepth = 1.0f,
 	};
@@ -659,14 +655,14 @@ void render(const graphics::internal::FrameData& fd) {
 	const VkRect2D scissor = { .offset = {0, 0}, .extent = context.swapchain_extent };
 	vkCmdSetScissor(fd.command_buffer, 0, 1, &scissor);
 
-	const VkDeviceSize offset = 0;
+	constexpr VkDeviceSize offset = 0;
 	vkCmdBindVertexBuffers(fd.command_buffer, 0, 1, &vertex_buffer.buffer, &offset);
 	vkCmdBindIndexBuffer(fd.command_buffer, index_buffer.buffer, 0, VK_INDEX_TYPE_UINT16);
 
 	for (const auto& object : objects) {
 		vkCmdBindDescriptorSets(fd.command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
 		                        pipeline_layout, 0, 1, &object.descriptor_set, 0, nullptr);
-		vkCmdDrawIndexed(fd.command_buffer, uint32_t(sizeof(box_indices) / sizeof(box_indices[0])),
+		vkCmdDrawIndexed(fd.command_buffer, static_cast<uint32_t>(std::size(box_indices)),
 		                 1, 0, 0, 0);
 	}
 
