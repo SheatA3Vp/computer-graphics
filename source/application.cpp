@@ -20,36 +20,58 @@ namespace {
 // вершина
 struct Vertex {
 	float position[3];
-	float color[3];
+	float normal[3];
 };
 
-// параллелепипед с центром в (0, 0, 0) (сначала задаем единичный куб, потом его растянем)
-constexpr Vertex box_vertices[8] = {
-	{{-0.5f, -0.5f, -0.5f}, {0.0f, 0.0f, 0.0f}},
-	{{ 0.5f, -0.5f, -0.5f}, {1.0f, 0.0f, 0.0f}},
-	{{ 0.5f,  0.5f, -0.5f}, {1.0f, 1.0f, 0.0f}},
-	{{-0.5f,  0.5f, -0.5f}, {0.0f, 1.0f, 0.0f}},
-	{{-0.5f, -0.5f,  0.5f}, {0.0f, 0.0f, 1.0f}},
-	{{ 0.5f, -0.5f,  0.5f}, {1.0f, 0.0f, 1.0f}},
-	{{ 0.5f,  0.5f,  0.5f}, {1.0f, 1.0f, 1.0f}},
-	{{-0.5f,  0.5f,  0.5f}, {0.0f, 1.0f, 1.0f}},
-};
+// параллелепипед с центром в (0, 0, 0) - единичный куб, потом растянем масштабом
+Vertex box_vertices[24];
+uint16_t box_indices[36];
 
-// грань = 2 треугольника = 6 номеров вершин
-constexpr uint16_t box_indices[36] = {
-	4, 5, 6,  4, 6, 7, // передняя (+z)
-	1, 0, 3,  1, 3, 2, // задняя (-z)
-	5, 1, 2,  5, 2, 6, // правая (+x)
-	0, 4, 7,  0, 7, 3, // левая (-x)
-	7, 6, 2,  7, 2, 3, // верхняя (+y)
-	0, 1, 5,  0, 5, 4, // нижняя (-y)
-};
+void generateBox() {
+	// нормали шести граней: +x, -x, +y, -y, +z, -z
+	constexpr glm::vec3 normals[6] = {
+		{ 1.0f,  0.0f,  0.0f}, {-1.0f,  0.0f,  0.0f},
+		{ 0.0f,  1.0f,  0.0f}, { 0.0f, -1.0f,  0.0f},
+		{ 0.0f,  0.0f,  1.0f}, { 0.0f,  0.0f, -1.0f},
+	};
+	// какой угол грани берём: сдвиг вдоль u и вдоль v (-1 или +1)
+	constexpr float su[4] = {-1.0f,  1.0f, 1.0f, -1.0f};
+	constexpr float sv[4] = {-1.0f, -1.0f, 1.0f,  1.0f};
+
+	for (int f = 0; f < 6; ++f) {
+		const glm::vec3 n = normals[f];
+
+		// два вектора вдоль грани, перпендикулярные нормали и друг другу
+		const glm::vec3 helper = (std::abs(n.y) > 0.5f) ? glm::vec3(0.0f, 0.0f, 1.0f)
+			: glm::vec3(0.0f, 1.0f, 0.0f);
+		const glm::vec3 u = glm::normalize(glm::cross(helper, n));
+		const glm::vec3 v = glm::cross(n, u);
+
+		for (int c = 0; c < 4; ++c) {
+			const glm::vec3 p = n * 0.5f + u * (su[c] * 0.5f) + v * (sv[c] * 0.5f);
+			Vertex& vertex = box_vertices[f * 4 + c];
+			vertex.position[0] = p.x;
+			vertex.position[1] = p.y;
+			vertex.position[2] = p.z;
+			vertex.normal[0] = n.x;
+			vertex.normal[1] = n.y;
+			vertex.normal[2] = n.z;
+		}
+
+		const uint16_t base = static_cast<uint16_t>(f * 4);
+		constexpr uint16_t quad[6] = {0, 1, 2, 0, 2, 3};
+		for (int i = 0; i < 6; ++i) {
+			box_indices[f * 6 + i] = static_cast<uint16_t>(base + quad[i]);
+		}
+	}
+}
 
 graphics::Buffer vertex_buffer;
 graphics::Buffer index_buffer;
 
 // объекты конвейера
-VkDescriptorSetLayout descriptor_set_layout = VK_NULL_HANDLE;
+VkDescriptorSetLayout scene_set_layout = VK_NULL_HANDLE;
+VkDescriptorSetLayout model_set_layout = VK_NULL_HANDLE;
 VkPipelineLayout pipeline_layout = VK_NULL_HANDLE;
 VkPipeline pipeline = VK_NULL_HANDLE;
 
@@ -60,29 +82,60 @@ bool createPipeline() {
 		.binding = 0,
 		.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
 		.descriptorCount = 1,
-		.stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
+		.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
 	};
 
-	const VkDescriptorSetLayoutCreateInfo descriptor_set_layout_info = {
+	const VkDescriptorSetLayoutCreateInfo set_layout_info = {
 		.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
 		.bindingCount = 1,
 		.pBindings = &ubo_binding,
 	};
 
-	if (vkCreateDescriptorSetLayout(context.device, &descriptor_set_layout_info, nullptr,
-	                                &descriptor_set_layout) != VK_SUCCESS) {
-		std::cerr << "Failed to create descriptor set layout\n";
+	// binding 0 - uniform-буфер, binding 1 и 2 - storage-буферы с точечным и прожекторными источниками
+	constexpr VkDescriptorSetLayoutBinding scene_bindings[3] = {
+		ubo_binding,
+		{
+			.binding = 1,
+			.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+			.descriptorCount = 1,
+			.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+		},
+		{
+			.binding = 2,
+			.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+			.descriptorCount = 1,
+			.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+		},
+	};
+
+	const VkDescriptorSetLayoutCreateInfo scene_layout_info = {
+		.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+		.bindingCount = 3,
+		.pBindings = scene_bindings,
+	};
+
+	if (vkCreateDescriptorSetLayout(context.device, &scene_layout_info, nullptr,
+									&scene_set_layout) != VK_SUCCESS) {
+		std::cerr << "Failed to create scene descriptor set layout\n";
 		return false;
 	}
 
-	constexpr VkPipelineLayoutCreateInfo pipeline_layout_info = {
+	if (vkCreateDescriptorSetLayout(context.device, &set_layout_info, nullptr,
+	                                &model_set_layout) != VK_SUCCESS) {
+		std::cerr << "Failed to create model descriptor set layout\n";
+		return false;
+	}
+
+	const VkDescriptorSetLayout set_layouts[2] = {scene_set_layout, model_set_layout};
+
+	const VkPipelineLayoutCreateInfo pipeline_layout_info = {
 		.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-		.setLayoutCount = 1,
-		.pSetLayouts = &descriptor_set_layout,
+		.setLayoutCount = 2,
+		.pSetLayouts = set_layouts,
 	};
 
 	if (vkCreatePipelineLayout(context.device, &pipeline_layout_info, nullptr,
-	                           &pipeline_layout) != VK_SUCCESS) {
+							   &pipeline_layout) != VK_SUCCESS) {
 		std::cerr << "Failed to create pipeline layout\n";
 		return false;
 	}
@@ -125,7 +178,7 @@ bool createPipeline() {
 			.location = 1,
 			.binding = 0,
 			.format = VK_FORMAT_R32G32B32_SFLOAT,
-			.offset = offsetof(Vertex, color),
+			.offset = offsetof(Vertex, normal),
 		},
 	};
 
@@ -226,11 +279,48 @@ bool createPipeline() {
 // ОБЪЕКТЫ
 
 // данные, которые видит вершинный шейдер
-struct UniformData {
-	glm::mat4 model;
+// данные, общие для всех объектов
+struct SceneData {
 	glm::mat4 view;
 	glm::mat4 projection;
-	glm::vec4 tint;
+	glm::vec4 camera_position;
+	glm::vec4 light_direction;
+	glm::vec4 light_color;
+	glm::vec4 ambient;
+	glm::ivec4 light_counts;
+};
+
+// данные, которые свои у каждого объекта
+struct ModelData {
+	glm::mat4 model;
+	glm::mat4 normal_matrix;
+	glm::vec4 albedo;
+	glm::vec4 specular;
+};
+
+// точечный источник света
+struct PointLight {
+	glm::vec4 position;
+	glm::vec4 color;
+};
+
+// прожекторный источник так, как его редактирует пользователь (углы в градусах)
+struct SpotLight {
+	glm::vec3 position{0.0f, 4.0f, 3.0f};
+	glm::vec3 direction{0.0f, -1.0f, -0.75f};
+	glm::vec3 color{1.0f, 1.0f, 1.0f};
+	float intensity = 30.0f;
+	float inner_angle = 15.0f;
+	float outer_angle = 25.0f;
+};
+
+// то же самое в виде, который читает шейдер
+
+struct SpotLightData {
+	glm::vec4 position;
+	glm::vec4 direction;
+	glm::vec4 color;
+	glm::vec4 cone; // x - косинус внутреннего угла, y - косинус внешнего угла
 };
 
 // один параллелепипед на сцене, у каждого объекта свой буфер и свой дескрипторный набор
@@ -238,7 +328,9 @@ struct Object {
 	glm::vec3 position{0.0f, 0.0f, 0.0f};
 	glm::vec3 rotation{0.0f, 0.0f, 0.0f}; // углы поворота вокруг осей X, Y, Z в градусах
 	glm::vec3 scale{1.5f, 1.0f, 1.0f}; // длина, высота, глубина
-	glm::vec4 tint{1.0f, 1.0f, 1.0f, 1.0f};
+	glm::vec4 albedo{1.0f, 1.0f, 1.0f, 1.0f}; // основной цвет материала
+	glm::vec3 specular_color{1.0f, 1.0f, 1.0f}; // цвет блика
+	float shininess = 32.0f; // чем больше, тем меньше и резче блик
 
 	int slot = 0; // номер стартового места на сцене, чтобы объекты не накладывались
 
@@ -261,6 +353,17 @@ struct Object {
 constexpr uint32_t max_objects = 8;
 
 VkDescriptorPool descriptor_pool = VK_NULL_HANDLE;
+
+graphics::Buffer scene_buffer;
+VkDescriptorSet scene_descriptor_set = VK_NULL_HANDLE;
+
+constexpr uint32_t max_point_lights = 32;
+std::vector<PointLight> point_lights;
+graphics::Buffer point_light_buffer;
+
+constexpr uint32_t max_spot_lights = 32;
+std::vector<SpotLight> spot_lights;
+graphics::Buffer spot_light_buffer;
 std::vector<Object> objects;
 
 // камера и проекция
@@ -271,7 +374,24 @@ glm::mat4 projection_matrix(1.0f);
 int projection_mode = 0; // 0 - перспективная, 1 - ортографическая
 float fov_degrees = 45.0f; // угол обзора для перспективной проекции
 float ortho_height = 8.0f; // высота видимой области для ортографической проекции
-float camera_distance = 6.0f; // расстояние от камеры до центра сцены
+
+// позиция и поворот камеры
+glm::vec3 camera_position{0.0f, 0.0f, 6.0f};
+float camera_yaw = 0.0f; // поворот влево-вправо, 0 - смотрим вдоль оси -Z
+float camera_pitch = 0.0f; // наклон вверх-вниз
+float camera_speed = 3.0f; // скорость перемещения
+
+// освещение
+glm::vec3 light_direction{-0.4f, -1.0f, -0.6f};
+glm::vec3 light_color{1.0f, 1.0f, 1.0f};
+float light_intensity = 1.0f;
+glm::vec3 ambient_color{0.15f, 0.15f, 0.18f};
+
+// визуализация источников света
+bool show_light_markers = true; // кубики на месте точечных и прожекторных источников
+bool show_spot_cones = true; // конусы прожекторов (белые линии)
+float marker_size = 0.2f; // размер кубика
+float cone_length = 3.0f; // длина нарисованного конуса
 
 // общее время анимации и её управление
 double animation_time = 0.0;
@@ -291,17 +411,261 @@ glm::mat4 modelMatrix(const Object& object) {
 	return m;
 }
 
-bool createObject(const Object& initial) {
+// визуализация источников освещения
+struct UnlitVertex {
+	float position[3];
+	float color[3];
+};
+
+// у кубика 36 вершин; у конуса - внешний и внутренний круги со спицами и ось
+constexpr uint32_t max_marker_vertices = (max_point_lights + max_spot_lights) * 36;
+constexpr uint32_t max_line_vertices = max_spot_lights * 128;
+
+// вершины пересоздаются на процессоре каждый кадр, потому что источники двигаются
+std::vector<UnlitVertex> marker_vertices;
+std::vector<UnlitVertex> line_vertices;
+graphics::Buffer marker_buffer;
+graphics::Buffer line_buffer;
+
+VkPipelineLayout unlit_pipeline_layout = VK_NULL_HANDLE;
+VkPipeline marker_pipeline = VK_NULL_HANDLE;
+VkPipeline line_pipeline = VK_NULL_HANDLE;
+
+glm::vec3 safeNormalize(const glm::vec3& v) {
+	if (glm::length(v) > 1e-4f) {
+		return glm::normalize(v);
+	}
+	return glm::vec3(0.0f, -1.0f, 0.0f);
+}
+
+void addMarker(const glm::vec3& center, float size, const glm::vec3& color) {
+	for (const uint16_t index : box_indices) {
+		const Vertex& v = box_vertices[index];
+		marker_vertices.push_back({
+			{center.x + v.position[0] * size, center.y + v.position[1] * size,
+			 center.z + v.position[2] * size},
+			{color.x, color.y, color.z},
+		});
+	}
+}
+
+void addLine(const glm::vec3& a, const glm::vec3& b, const glm::vec3& color) {
+	line_vertices.push_back({{a.x, a.y, a.z}, {color.x, color.y, color.z}});
+	line_vertices.push_back({{b.x, b.y, b.z}, {color.x, color.y, color.z}});
+}
+
+void addCone(const glm::vec3& apex, const glm::vec3& direction, float length, float angle_deg,
+			 const glm::vec3& color) {
+	const glm::vec3 helper = (std::abs(direction.y) > 0.9f) ? glm::vec3(1.0f, 0.0f, 0.0f)
+															: glm::vec3(0.0f, 1.0f, 0.0f);
+	const glm::vec3 u = glm::normalize(glm::cross(direction, helper));
+	const glm::vec3 v = glm::cross(direction, u);
+
+	const float radius = length * std::tan(glm::radians(glm::min(angle_deg, 80.0f)));
+	const glm::vec3 center = apex + direction * length;
+
+	constexpr int segments = 24;
+	constexpr float two_pi = 6.28318530718f;
+
+	glm::vec3 previous = center + u * radius;
+	for (int i = 1; i <= segments; ++i) {
+		const float a = two_pi * static_cast<float>(i) / static_cast<float>(segments);
+		const glm::vec3 point = center + (u * std::cos(a) + v * std::sin(a)) * radius;
+
+		addLine(previous, point, color); // дуга круга
+		if (i % 6 == 0) {
+			addLine(apex, point, color); // спица от вершины (четыре штуки)
+		}
+		previous = point;
+	}
+}
+
+// конвейеры и буферы для фигур визуализации
+bool createVisualization() {
 	auto& context = graphics::internal::context;
 
-	if (objects.size() >= max_objects) {
+	if (!graphics::createBuffer(sizeof(UnlitVertex) * max_marker_vertices,
+								VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, marker_buffer)) {
+		return false;
+	}
+	if (!graphics::createBuffer(sizeof(UnlitVertex) * max_line_vertices,
+								VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, line_buffer)) {
 		return false;
 	}
 
-	Object object = initial;
+	const VkPipelineLayoutCreateInfo layout_info = {
+		.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+		.setLayoutCount = 1,
+		.pSetLayouts = &scene_set_layout,
+	};
 
-	if (!graphics::createBuffer(sizeof(UniformData), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-	                            object.uniform_buffer)) {
+	if (vkCreatePipelineLayout(context.device, &layout_info, nullptr,
+							   &unlit_pipeline_layout) != VK_SUCCESS) {
+		std::cerr << "Failed to create visualization pipeline layout\n";
+		return false;
+	}
+
+	VkShaderModule vert = graphics::createShaderModule("shaders/unlit.vert.spv");
+	VkShaderModule frag = graphics::createShaderModule("shaders/unlit.frag.spv");
+	if (vert == VK_NULL_HANDLE || frag == VK_NULL_HANDLE) {
+		vkDestroyShaderModule(context.device, vert, nullptr);
+		vkDestroyShaderModule(context.device, frag, nullptr);
+		return false;
+	}
+
+	const VkPipelineShaderStageCreateInfo stages[2] = {
+		{
+			.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+			.stage = VK_SHADER_STAGE_VERTEX_BIT,
+			.module = vert,
+			.pName = "main",
+		},
+		{
+			.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+			.stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+			.module = frag,
+			.pName = "main",
+		},
+	};
+
+	constexpr VkVertexInputBindingDescription vertex_binding = {
+		.binding = 0,
+		.stride = sizeof(UnlitVertex),
+		.inputRate = VK_VERTEX_INPUT_RATE_VERTEX,
+	};
+
+	constexpr VkVertexInputAttributeDescription vertex_attributes[2] = {
+		{
+			.location = 0,
+			.binding = 0,
+			.format = VK_FORMAT_R32G32B32_SFLOAT,
+			.offset = offsetof(UnlitVertex, position),
+		},
+		{
+			.location = 1,
+			.binding = 0,
+			.format = VK_FORMAT_R32G32B32_SFLOAT,
+			.offset = offsetof(UnlitVertex, color),
+		},
+	};
+
+	const VkPipelineVertexInputStateCreateInfo vertex_input = {
+		.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+		.vertexBindingDescriptionCount = 1,
+		.pVertexBindingDescriptions = &vertex_binding,
+		.vertexAttributeDescriptionCount = 2,
+		.pVertexAttributeDescriptions = vertex_attributes,
+	};
+
+	// топологию меняем между созданием двух конвейеров
+	VkPipelineInputAssemblyStateCreateInfo input_assembly = {
+		.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+		.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+	};
+
+	constexpr VkPipelineViewportStateCreateInfo viewport_state = {
+		.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+		.viewportCount = 1,
+		.scissorCount = 1,
+	};
+
+	constexpr VkDynamicState dynamic_states[2] = {
+		VK_DYNAMIC_STATE_VIEWPORT,
+		VK_DYNAMIC_STATE_SCISSOR,
+	};
+
+	const VkPipelineDynamicStateCreateInfo dynamic_state = {
+		.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+		.dynamicStateCount = 2,
+		.pDynamicStates = dynamic_states,
+	};
+
+	constexpr VkPipelineRasterizationStateCreateInfo rasterization = {
+		.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+		.polygonMode = VK_POLYGON_MODE_FILL,
+		.cullMode = VK_CULL_MODE_NONE,
+		.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,
+		.lineWidth = 1.0f,
+	};
+
+	constexpr VkPipelineMultisampleStateCreateInfo multisample = {
+		.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+		.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
+	};
+
+	constexpr VkPipelineDepthStencilStateCreateInfo depth_stencil = {
+		.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+		.depthTestEnable = VK_TRUE,
+		.depthWriteEnable = VK_TRUE,
+		.depthCompareOp = VK_COMPARE_OP_LESS,
+	};
+
+	constexpr VkPipelineColorBlendAttachmentState blend_attachment = {
+		.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+						  VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
+	};
+
+	const VkPipelineColorBlendStateCreateInfo color_blend = {
+		.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+		.attachmentCount = 1,
+		.pAttachments = &blend_attachment,
+	};
+
+	const VkGraphicsPipelineCreateInfo pipeline_info = {
+		.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+		.stageCount = 2,
+		.pStages = stages,
+		.pVertexInputState = &vertex_input,
+		.pInputAssemblyState = &input_assembly,
+		.pViewportState = &viewport_state,
+		.pRasterizationState = &rasterization,
+		.pMultisampleState = &multisample,
+		.pDepthStencilState = &depth_stencil,
+		.pColorBlendState = &color_blend,
+		.pDynamicState = &dynamic_state,
+		.layout = unlit_pipeline_layout,
+		.renderPass = context.render_pass,
+		.subpass = 0,
+	};
+
+	VkResult result = vkCreateGraphicsPipelines(context.device, VK_NULL_HANDLE, 1,
+												&pipeline_info, nullptr, &marker_pipeline);
+
+	input_assembly.topology = VK_PRIMITIVE_TOPOLOGY_LINE_LIST;
+	if (result == VK_SUCCESS) {
+		result = vkCreateGraphicsPipelines(context.device, VK_NULL_HANDLE, 1,
+										   &pipeline_info, nullptr, &line_pipeline);
+	}
+
+	vkDestroyShaderModule(context.device, vert, nullptr);
+	vkDestroyShaderModule(context.device, frag, nullptr);
+
+	if (result != VK_SUCCESS) {
+		std::cerr << "Failed to create visualization pipelines\n";
+		return false;
+	}
+
+	return true;
+}
+
+// пол и стены
+constexpr uint32_t plane_count = 3;
+
+struct Plane {
+	graphics::Buffer uniform_buffer;
+	VkDescriptorSet descriptor_set = VK_NULL_HANDLE;
+};
+
+std::vector<Plane> planes;
+graphics::Buffer quad_vertex_buffer;
+graphics::Buffer quad_index_buffer;
+bool show_room = true;
+
+bool createUniformSet(VkDescriptorSetLayout layout, VkDeviceSize size,
+					  graphics::Buffer& buffer, VkDescriptorSet& set) {
+	auto& context = graphics::internal::context;
+
+	if (!graphics::createBuffer(size, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, buffer)) {
 		return false;
 	}
 
@@ -309,25 +673,24 @@ bool createObject(const Object& initial) {
 		.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
 		.descriptorPool = descriptor_pool,
 		.descriptorSetCount = 1,
-		.pSetLayouts = &descriptor_set_layout,
+		.pSetLayouts = &layout,
 	};
 
-	if (vkAllocateDescriptorSets(context.device, &allocate_info,
-	                             &object.descriptor_set) != VK_SUCCESS) {
+	if (vkAllocateDescriptorSets(context.device, &allocate_info, &set) != VK_SUCCESS) {
 		std::cerr << "Failed to allocate descriptor set\n";
-		graphics::destroyBuffer(object.uniform_buffer);
+		graphics::destroyBuffer(buffer);
 		return false;
 	}
 
 	const VkDescriptorBufferInfo buffer_info = {
-		.buffer = object.uniform_buffer.buffer,
+		.buffer = buffer.buffer,
 		.offset = 0,
-		.range = sizeof(UniformData),
+		.range = size,
 	};
 
 	const VkWriteDescriptorSet write = {
 		.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-		.dstSet = object.descriptor_set,
+		.dstSet = set,
 		.dstBinding = 0,
 		.descriptorCount = 1,
 		.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
@@ -335,6 +698,21 @@ bool createObject(const Object& initial) {
 	};
 
 	vkUpdateDescriptorSets(context.device, 1, &write, 0, nullptr);
+	return true;
+}
+
+bool createObject(const Object& initial) {
+	if (objects.size() >= max_objects) {
+		return false;
+	}
+
+	Object object = initial;
+
+	// у каждого объекта свой буфер с данными модели и свой набор дескрипторов
+	if (!createUniformSet(model_set_layout, sizeof(ModelData),
+	                      object.uniform_buffer, object.descriptor_set)) {
+		return false;
+	}
 
 	objects.push_back(object);
 	return true;
@@ -382,7 +760,7 @@ bool addNewObject() {
 	object.slot = slot;
 	object.position = slots[slot];
 	object.scale = glm::vec3(1.0f, 1.0f, 1.0f);
-	object.tint = palette[slot];
+	object.albedo = palette[slot];
 	object.follow_path = false;
 
 	return createObject(object);
@@ -404,17 +782,17 @@ void removeObject(size_t index) {
 bool createScene() {
 	auto& context = graphics::internal::context;
 
-	constexpr VkDescriptorPoolSize pool_size = {
-		.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-		.descriptorCount = max_objects,
+	constexpr VkDescriptorPoolSize pool_sizes[2] = {
+		{ .type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = max_objects + plane_count + 1 },
+		{ .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 2 },
 	};
 
 	const VkDescriptorPoolCreateInfo pool_info = {
 		.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
 		.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT,
-		.maxSets = max_objects,
-		.poolSizeCount = 1,
-		.pPoolSizes = &pool_size,
+		.maxSets = max_objects + plane_count + 1,
+		.poolSizeCount = 2,
+		.pPoolSizes = pool_sizes,
 	};
 
 	if (vkCreateDescriptorPool(context.device, &pool_info, nullptr, &descriptor_pool) != VK_SUCCESS) {
@@ -422,12 +800,129 @@ bool createScene() {
 		return false;
 	}
 
+	// набор дескрипторов сцены
+	if (!createUniformSet(scene_set_layout, sizeof(SceneData), scene_buffer, scene_descriptor_set)) {
+		return false;
+	}
+
+	if (!graphics::createBuffer(sizeof(PointLight) * max_point_lights,
+								VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, point_light_buffer)) {
+		return false;
+	}
+
+	const VkDescriptorBufferInfo point_light_info = {
+		.buffer = point_light_buffer.buffer,
+		.offset = 0,
+		.range = VK_WHOLE_SIZE,
+	};
+
+	const VkWriteDescriptorSet point_light_write = {
+		.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+		.dstSet = scene_descriptor_set,
+		.dstBinding = 1,
+		.descriptorCount = 1,
+		.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+		.pBufferInfo = &point_light_info,
+	};
+
+	vkUpdateDescriptorSets(context.device, 1, &point_light_write, 0, nullptr);
+
+	if (!graphics::createBuffer(sizeof(SpotLightData) * max_spot_lights,
+								VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, spot_light_buffer)) {
+		return false;
+	}
+
+	const VkDescriptorBufferInfo spot_light_info = {
+		.buffer = spot_light_buffer.buffer,
+		.offset = 0,
+		.range = VK_WHOLE_SIZE,
+	};
+
+	const VkWriteDescriptorSet spot_light_write = {
+		.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+		.dstSet = scene_descriptor_set,
+		.dstBinding = 2,
+		.descriptorCount = 1,
+		.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+		.pBufferInfo = &spot_light_info,
+	};
+
+	vkUpdateDescriptorSets(context.device, 1, &spot_light_write, 0, nullptr);
+
 	return createObject(Object{});
+}
+
+// создаёт прямоугольник и три его экземпляра: пол и две стены
+bool createRoom() {
+	constexpr Vertex quad_vertices[4] = {
+		{{-0.5f, -0.5f, 0.0f}, {0.0f, 0.0f, 1.0f}},
+		{{ 0.5f, -0.5f, 0.0f}, {0.0f, 0.0f, 1.0f}},
+		{{ 0.5f,  0.5f, 0.0f}, {0.0f, 0.0f, 1.0f}},
+		{{-0.5f,  0.5f, 0.0f}, {0.0f, 0.0f, 1.0f}},
+	};
+	constexpr uint16_t quad_indices[6] = {0, 1, 2, 0, 2, 3};
+
+	if (!graphics::createBuffer(sizeof(quad_vertices), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+								quad_vertex_buffer)) {
+		return false;
+	}
+	graphics::uploadBuffer(quad_vertex_buffer, quad_vertices, sizeof(quad_vertices));
+
+	if (!graphics::createBuffer(sizeof(quad_indices), VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+								quad_index_buffer)) {
+		return false;
+	}
+	graphics::uploadBuffer(quad_index_buffer, quad_indices, sizeof(quad_indices));
+
+	struct PlaneInfo {
+		glm::vec3 position;
+		glm::vec3 rotation;
+		glm::vec2 size;
+		glm::vec3 albedo;
+	};
+	const PlaneInfo infos[plane_count] = {
+		// пол: поворот вокруг X, нормаль смотрит вверх (+Y)
+		{{0.0f, -3.5f, -4.0f}, {-90.0f, 0.0f, 0.0f}, {20.0f, 20.0f}, {0.55f, 0.55f, 0.60f}},
+		// задняя стена: без поворота, нормаль смотрит к камере (+Z)
+		{{0.0f, 1.5f, -10.0f}, {0.0f, 0.0f, 0.0f}, {20.0f, 10.0f}, {0.75f, 0.70f, 0.65f}},
+		// левая стена: поворот вокруг Y, нормаль смотрит вправо (+X)
+		{{-10.0f, 1.5f, -4.0f}, {0.0f, 90.0f, 0.0f}, {20.0f, 10.0f}, {0.65f, 0.70f, 0.80f}},
+	};
+
+	for (const PlaneInfo& info : infos) {
+		Plane plane;
+		if (!createUniformSet(model_set_layout, sizeof(ModelData),
+							  plane.uniform_buffer, plane.descriptor_set)) {
+			return false;
+		}
+
+		// пол и стены неподвижны, поэтому данные записываем один раз
+		glm::mat4 model(1.0f);
+		model = glm::translate(model, info.position);
+		model = glm::rotate(model, glm::radians(info.rotation.x), glm::vec3(1.0f, 0.0f, 0.0f));
+		model = glm::rotate(model, glm::radians(info.rotation.y), glm::vec3(0.0f, 1.0f, 0.0f));
+		model = glm::rotate(model, glm::radians(info.rotation.z), glm::vec3(0.0f, 0.0f, 1.0f));
+		model = glm::scale(model, glm::vec3(info.size.x, info.size.y, 1.0f));
+
+		const ModelData data = {
+			.model = model,
+			.normal_matrix = glm::mat4(glm::transpose(glm::inverse(glm::mat3(model)))),
+			.albedo = glm::vec4(info.albedo, 1.0f),
+			.specular = glm::vec4(0.2f, 0.2f, 0.2f, 16.0f),
+		};
+		graphics::uploadBuffer(plane.uniform_buffer, &data, sizeof(data));
+
+		planes.push_back(plane);
+	}
+
+	return true;
 }
 
 } // namespace
 
 bool initialize() {
+	generateBox();
+
 	if (!graphics::createBuffer(sizeof(box_vertices), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
 	                            vertex_buffer)) {
 		return false;
@@ -448,6 +943,14 @@ bool initialize() {
 		return false;
 	}
 
+	if (!createRoom()) {
+		return false;
+	}
+
+	if (!createVisualization()) {
+		return false;
+	}
+
 	return true;
 }
 
@@ -459,11 +962,27 @@ void shutdown() {
 		graphics::destroyBuffer(object.uniform_buffer);
 	}
 	objects.clear();
+	for (auto& plane : planes) {
+		graphics::destroyBuffer(plane.uniform_buffer);
+	}
+	planes.clear();
+	graphics::destroyBuffer(quad_index_buffer);
+	graphics::destroyBuffer(quad_vertex_buffer);
+	graphics::destroyBuffer(spot_light_buffer);
+	graphics::destroyBuffer(point_light_buffer);
+	graphics::destroyBuffer(scene_buffer);
 	vkDestroyDescriptorPool(context.device, descriptor_pool, nullptr);
+
+	vkDestroyPipeline(context.device, line_pipeline, nullptr);
+	vkDestroyPipeline(context.device, marker_pipeline, nullptr);
+	vkDestroyPipelineLayout(context.device, unlit_pipeline_layout, nullptr);
+	graphics::destroyBuffer(line_buffer);
+	graphics::destroyBuffer(marker_buffer);
 
 	vkDestroyPipeline(context.device, pipeline, nullptr);
 	vkDestroyPipelineLayout(context.device, pipeline_layout, nullptr);
-	vkDestroyDescriptorSetLayout(context.device, descriptor_set_layout, nullptr);
+	vkDestroyDescriptorSetLayout(context.device, model_set_layout, nullptr);
+	vkDestroyDescriptorSetLayout(context.device, scene_set_layout, nullptr);
 
 	graphics::destroyBuffer(index_buffer);
 	graphics::destroyBuffer(vertex_buffer);
@@ -479,19 +998,119 @@ void update(double time) {
 
 	ImGui::Begin("Controls");
 
-	if (ImGui::CollapsingHeader("Projection", ImGuiTreeNodeFlags_DefaultOpen)) {
+	if (ImGui::CollapsingHeader("Camera", ImGuiTreeNodeFlags_DefaultOpen)) {
 		ImGui::RadioButton("Perspective", &projection_mode, 0);
 		ImGui::SameLine();
 		ImGui::RadioButton("Orthographic", &projection_mode, 1);
 
 		if (projection_mode == 0) {
 			ImGui::SliderFloat("FOV (deg)", &fov_degrees, 20.0f, 120.0f);
-			ImGui::SliderFloat("Camera distance", &camera_distance, 3.0f, 20.0f);
 		} else {
-			// В ортографической проекции расстояние до камеры не влияет на размер, поэтому слайдера нет
 			ImGui::SliderFloat("View height", &ortho_height, 1.0f, 20.0f);
 		}
+
+		ImGui::DragFloat3("Camera position", &camera_position.x, 0.05f);
+		ImGui::SliderFloat("Yaw (deg)", &camera_yaw, -180.0f, 180.0f);
+		ImGui::SliderFloat("Pitch (deg)", &camera_pitch, -89.0f, 89.0f);
+		ImGui::SliderFloat("Move speed", &camera_speed, 0.5f, 10.0f);
+		ImGui::TextUnformatted("WASD - move, Q/E - down/up, hold right mouse - look");
+
+		if (ImGui::Button("Reset camera")) {
+			camera_position = glm::vec3(0.0f, 0.0f, 6.0f);
+			camera_yaw = 0.0f;
+			camera_pitch = 0.0f;
+			fov_degrees = 45.0f;
+		}
 	}
+
+	if (ImGui::CollapsingHeader("Light", ImGuiTreeNodeFlags_DefaultOpen)) {
+		ImGui::DragFloat3("Direction (where it goes)", &light_direction.x, 0.01f, -1.0f, 1.0f);
+		ImGui::ColorEdit3("Light color", &light_color.x);
+		ImGui::SliderFloat("Intensity", &light_intensity, 0.0f, 5.0f);
+		ImGui::ColorEdit3("Ambient color", &ambient_color.x);
+	}
+
+	if (ImGui::CollapsingHeader("Point lights", ImGuiTreeNodeFlags_DefaultOpen)) {
+		ImGui::Text("Count: %d / %u", static_cast<int>(point_lights.size()), max_point_lights);
+
+		ImGui::BeginDisabled(point_lights.size() >= max_point_lights);
+		if (ImGui::Button("Add point light")) {
+			point_lights.push_back({
+				.position = glm::vec4(0.0f, 2.0f, 2.0f, 1.0f),
+				.color = glm::vec4(1.0f, 1.0f, 1.0f, 10.0f),
+			});
+		}
+		ImGui::EndDisabled();
+
+		int remove_index = -1;
+		for (size_t i = 0; i < point_lights.size(); ++i) {
+			PointLight& light = point_lights[i];
+
+			ImGui::PushID(static_cast<int>(i));
+			ImGui::Separator();
+			ImGui::Text("Light %d", static_cast<int>(i));
+			ImGui::SameLine();
+			if (ImGui::Button("Remove")) {
+				remove_index = static_cast<int>(i);
+			}
+			ImGui::DragFloat3("Position", &light.position.x, 0.05f);
+			ImGui::ColorEdit3("Color", &light.color.x);
+			ImGui::SliderFloat("Intensity", &light.color.w, 0.0f, 100.0f);
+			ImGui::PopID();
+		}
+
+		// удаляем после цикла, чтобы не менять список во время обхода
+		if (remove_index >= 0) {
+			point_lights.erase(point_lights.begin() + remove_index);
+		}
+	}
+
+	if (ImGui::CollapsingHeader("Spot lights", ImGuiTreeNodeFlags_DefaultOpen)) {
+		ImGui::Text("Count: %d / %u", static_cast<int>(spot_lights.size()), max_spot_lights);
+
+		ImGui::BeginDisabled(spot_lights.size() >= max_spot_lights);
+		if (ImGui::Button("Add spot light")) {
+			spot_lights.push_back(SpotLight{});
+		}
+		ImGui::EndDisabled();
+
+		ImGui::PushID("spot");
+
+		int remove_index = -1;
+		for (size_t i = 0; i < spot_lights.size(); ++i) {
+			SpotLight& light = spot_lights[i];
+
+			ImGui::PushID(static_cast<int>(i));
+			ImGui::Separator();
+			ImGui::Text("Spot %d", static_cast<int>(i));
+			ImGui::SameLine();
+			if (ImGui::Button("Remove")) {
+				remove_index = static_cast<int>(i);
+			}
+			ImGui::DragFloat3("Position", &light.position.x, 0.05f);
+			ImGui::DragFloat3("Direction", &light.direction.x, 0.01f);
+			ImGui::ColorEdit3("Color", &light.color.x);
+			ImGui::SliderFloat("Intensity", &light.intensity, 0.0f, 200.0f);
+			ImGui::SliderFloat("Inner angle (deg)", &light.inner_angle, 0.0f, 89.0f);
+			ImGui::SliderFloat("Outer angle (deg)", &light.outer_angle, 0.0f, 89.0f);
+			ImGui::PopID();
+		}
+
+		ImGui::PopID();
+
+		if (remove_index >= 0) {
+			spot_lights.erase(spot_lights.begin() + remove_index);
+		}
+	}
+
+	if (ImGui::CollapsingHeader("Light visualization", ImGuiTreeNodeFlags_DefaultOpen)) {
+		ImGui::Checkbox("Show light markers", &show_light_markers);
+		ImGui::Checkbox("Show spot cones", &show_spot_cones);
+		ImGui::SliderFloat("Marker size", &marker_size, 0.05f, 1.0f);
+		ImGui::SliderFloat("Cone length", &cone_length, 0.5f, 10.0f);
+	}
+
+	ImGui::Checkbox("Show floor and walls", &show_room);
 
 	if (ImGui::CollapsingHeader("Animation", ImGuiTreeNodeFlags_DefaultOpen)) {
 		if (ImGui::Button(animation_playing ? "Pause" : "Play")) {
@@ -537,8 +1156,11 @@ void update(double time) {
 		ImGui::DragFloat3("Scale", &object.scale.x, 0.02f, 0.1f, 5.0f);
 	}
 
-	if (ImGui::CollapsingHeader("Color", ImGuiTreeNodeFlags_DefaultOpen)) {
-		ImGui::ColorEdit4("Tint", &object.tint.x);
+	if (ImGui::CollapsingHeader("Material", ImGuiTreeNodeFlags_DefaultOpen)) {
+		ImGui::ColorEdit3("Albedo", &object.albedo.x);
+		ImGui::ColorEdit3("Specular color", &object.specular_color.x);
+		ImGui::SliderFloat("Shininess", &object.shininess, 1.0f, 256.0f, "%.1f",
+						   ImGuiSliderFlags_Logarithmic);
 	}
 
 	if (ImGui::CollapsingHeader("Trajectory", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -582,10 +1204,41 @@ void update(double time) {
 
 	// КАМЕРА И ПРОЕКЦИЯ
 
-	// камера стоит на оси Z на расстоянии camera_distance и смотрит в центр сцены
-	view_matrix = glm::lookAt(glm::vec3(0.0f, 0.0f, camera_distance),
-	                          glm::vec3(0.0f, 0.0f, 0.0f),
-	                          glm::vec3(0.0f, 1.0f, 0.0f));
+	// управление камерой мышью и клавиатурой (только если интерфейс не занят вводом)
+	ImGuiIO& io = ImGui::GetIO();
+
+	if (!io.WantCaptureMouse && ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+		camera_yaw += io.MouseDelta.x * 0.15f;
+		camera_pitch -= io.MouseDelta.y * 0.15f;
+	}
+	camera_pitch = glm::clamp(camera_pitch, -89.0f, 89.0f);
+	if (camera_yaw > 180.0f) {
+		camera_yaw -= 360.0f;
+	} else if (camera_yaw < -180.0f) {
+		camera_yaw += 360.0f;
+	}
+
+	// направление взгляда из углов поворота
+	const float yaw = glm::radians(camera_yaw);
+	const float pitch = glm::radians(camera_pitch);
+	const glm::vec3 forward(std::sin(yaw) * std::cos(pitch),
+							std::sin(pitch),
+							-std::cos(yaw) * std::cos(pitch));
+	const glm::vec3 up(0.0f, 1.0f, 0.0f);
+	const glm::vec3 right = glm::normalize(glm::cross(forward, up));
+
+	if (!io.WantCaptureKeyboard) {
+		const float step = camera_speed * static_cast<float>(dt);
+		if (ImGui::IsKeyDown(ImGuiKey_W)) camera_position += forward * step;
+		if (ImGui::IsKeyDown(ImGuiKey_S)) camera_position -= forward * step;
+		if (ImGui::IsKeyDown(ImGuiKey_D)) camera_position += right * step;
+		if (ImGui::IsKeyDown(ImGuiKey_A)) camera_position -= right * step;
+		if (ImGui::IsKeyDown(ImGuiKey_E)) camera_position += up * step;
+		if (ImGui::IsKeyDown(ImGuiKey_Q)) camera_position -= up * step;
+	}
+
+	// камера стоит в camera_position и смотрит вдоль forward
+	view_matrix = glm::lookAt(camera_position, camera_position + forward, up);
 
 	const float aspect = static_cast<float>(context.swapchain_extent.width) /
 	                     static_cast<float>(context.swapchain_extent.height);
@@ -609,12 +1262,60 @@ void update(double time) {
 void render(const graphics::internal::FrameData& fd) {
 	auto& context = graphics::internal::context;
 
+	// направление света нормализуем (если вектор нулевой, свет идёт вниз)
+	glm::vec3 light_dir(0.0f, -1.0f, 0.0f);
+	if (glm::length(light_direction) > 1e-4f) {
+		light_dir = glm::normalize(light_direction);
+	}
+
+	// данные сцены (общие для всех объектов)
+	const SceneData scene_data = {
+		.view = view_matrix,
+		.projection = projection_matrix,
+		.camera_position = glm::vec4(camera_position, 1.0f),
+		.light_direction = glm::vec4(light_dir, 0.0f),
+		.light_color = glm::vec4(light_color, light_intensity),
+		.ambient = glm::vec4(ambient_color, 1.0f),
+		.light_counts = glm::ivec4(static_cast<int>(point_lights.size()),
+		                           static_cast<int>(spot_lights.size()), 0, 0),
+	};
+	graphics::uploadBuffer(scene_buffer, &scene_data, sizeof(scene_data));
+
+	// массив точечных источников (в буфере есть место на max_point_lights штук)
+	if (!point_lights.empty()) {
+		graphics::uploadBuffer(point_light_buffer, point_lights.data(),
+							   sizeof(PointLight) * point_lights.size());
+	}
+
+	// переводим прожекторы в вид для шейдера (единичное направление, косинусы углов)
+	static std::vector<SpotLightData> spot_data;
+	spot_data.clear();
+	for (const SpotLight& light : spot_lights) {
+		glm::vec3 direction(0.0f, -1.0f, 0.0f);
+		if (glm::length(light.direction) > 1e-4f) {
+			direction = glm::normalize(light.direction);
+		}
+		spot_data.push_back({
+			.position = glm::vec4(light.position, 1.0f),
+			.direction = glm::vec4(direction, 0.0f),
+			.color = glm::vec4(light.color, light.intensity),
+			.cone = glm::vec4(std::cos(glm::radians(light.inner_angle)),
+							  std::cos(glm::radians(light.outer_angle)), 0.0f, 0.0f),
+		});
+	}
+	if (!spot_data.empty()) {
+		graphics::uploadBuffer(spot_light_buffer, spot_data.data(),
+							   sizeof(SpotLightData) * spot_data.size());
+	}
+
+	// данные каждой модели
 	for (auto& object : objects) {
-		const UniformData data = {
-			.model = modelMatrix(object),
-			.view = view_matrix,
-			.projection = projection_matrix,
-			.tint = object.tint,
+		const glm::mat4 model = modelMatrix(object);
+		const ModelData data = {
+			.model = model,
+			.normal_matrix = glm::mat4(glm::transpose(glm::inverse(glm::mat3(model)))),
+			.albedo = object.albedo,
+			.specular = glm::vec4(object.specular_color, object.shininess),
 		};
 		graphics::uploadBuffer(object.uniform_buffer, &data, sizeof(data));
 	}
@@ -659,11 +1360,72 @@ void render(const graphics::internal::FrameData& fd) {
 	vkCmdBindVertexBuffers(fd.command_buffer, 0, 1, &vertex_buffer.buffer, &offset);
 	vkCmdBindIndexBuffer(fd.command_buffer, index_buffer.buffer, 0, VK_INDEX_TYPE_UINT16);
 
+	// набор сцены привязываем один раз, он общий для всех объектов
+	vkCmdBindDescriptorSets(fd.command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+	                        pipeline_layout, 0, 1, &scene_descriptor_set, 0, nullptr);
+
 	for (const auto& object : objects) {
+		// набор модели свой у каждого объекта
 		vkCmdBindDescriptorSets(fd.command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-		                        pipeline_layout, 0, 1, &object.descriptor_set, 0, nullptr);
+		                        pipeline_layout, 1, 1, &object.descriptor_set, 0, nullptr);
 		vkCmdDrawIndexed(fd.command_buffer, static_cast<uint32_t>(std::size(box_indices)),
 		                 1, 0, 0, 0);
+	}
+
+	// пол и стены
+	if (show_room) {
+		vkCmdBindVertexBuffers(fd.command_buffer, 0, 1, &quad_vertex_buffer.buffer, &offset);
+		vkCmdBindIndexBuffer(fd.command_buffer, quad_index_buffer.buffer, 0, VK_INDEX_TYPE_UINT16);
+
+		for (const auto& plane : planes) {
+			vkCmdBindDescriptorSets(fd.command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+									pipeline_layout, 1, 1, &plane.descriptor_set, 0, nullptr);
+			vkCmdDrawIndexed(fd.command_buffer, 6, 1, 0, 0, 0);
+		}
+	}
+
+	// фигуры визуализации источников света
+	marker_vertices.clear();
+	line_vertices.clear();
+
+	if (show_light_markers) {
+		for (const PointLight& light : point_lights) {
+			addMarker(glm::vec3(light.position), marker_size, glm::vec3(light.color));
+		}
+		for (const SpotLight& light : spot_lights) {
+			addMarker(light.position, marker_size, light.color);
+		}
+	}
+
+	if (show_spot_cones) {
+		for (const SpotLight& light : spot_lights) {
+			const glm::vec3 direction = safeNormalize(light.direction);
+			addCone(light.position, direction, cone_length, light.outer_angle, glm::vec3(1.0f));
+			addCone(light.position, direction, cone_length, light.inner_angle, glm::vec3(0.5f));
+			addLine(light.position, light.position + direction * cone_length, glm::vec3(1.0f));
+		}
+	}
+
+	if (!marker_vertices.empty()) {
+		graphics::uploadBuffer(marker_buffer, marker_vertices.data(),
+							   sizeof(UnlitVertex) * marker_vertices.size());
+
+		vkCmdBindPipeline(fd.command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, marker_pipeline);
+		vkCmdBindDescriptorSets(fd.command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+								unlit_pipeline_layout, 0, 1, &scene_descriptor_set, 0, nullptr);
+		vkCmdBindVertexBuffers(fd.command_buffer, 0, 1, &marker_buffer.buffer, &offset);
+		vkCmdDraw(fd.command_buffer, static_cast<uint32_t>(marker_vertices.size()), 1, 0, 0);
+	}
+
+	if (!line_vertices.empty()) {
+		graphics::uploadBuffer(line_buffer, line_vertices.data(),
+							   sizeof(UnlitVertex) * line_vertices.size());
+
+		vkCmdBindPipeline(fd.command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, line_pipeline);
+		vkCmdBindDescriptorSets(fd.command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+								unlit_pipeline_layout, 0, 1, &scene_descriptor_set, 0, nullptr);
+		vkCmdBindVertexBuffers(fd.command_buffer, 0, 1, &line_buffer.buffer, &offset);
+		vkCmdDraw(fd.command_buffer, static_cast<uint32_t>(line_vertices.size()), 1, 0, 0);
 	}
 
 	vkCmdEndRenderPass(fd.command_buffer);
