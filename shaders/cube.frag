@@ -93,7 +93,7 @@ void main() {
 		float spot = clamp((cos_theta - cos_outer) / max(cos_inner - cos_outer, 0.0001), 0.0, 1.0);
 
 		float attenuation = 1.0 / dist2;
-		vec3 radiance = light.color.rgb * light.color.w * attenuation * spot;
+		vec3 radiance = light.color.rgb * light.color.w * spot;
 
 		result += blinnPhong(N, V, Ls, radiance);
 	}
