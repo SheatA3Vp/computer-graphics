@@ -28,3 +28,14 @@ void destroyBuffer(Buffer& buffer);
 VkShaderModule createShaderModule(const char* path);
 
 } // namespace graphics
+
+namespace graphics {
+struct Texture {
+	VkImage image = VK_NULL_HANDLE;
+	VmaAllocation allocation = nullptr;
+	VkImageView view = VK_NULL_HANDLE;
+};
+bool createDeviceBuffer(const void* data, VkDeviceSize size, VkBufferUsageFlags usage, Buffer& out);
+bool createTexture(const unsigned char* pixels, uint32_t width, uint32_t height, VkFormat format, Texture& out);
+void destroyTexture(Texture& texture);
+}

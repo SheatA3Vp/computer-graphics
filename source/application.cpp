@@ -12,6 +12,8 @@
 #include <imgui.h>
 
 #include "graphics.hpp"
+#include "materials.hpp"
+#include <cstring>
 
 namespace application {
 
@@ -21,6 +23,7 @@ namespace {
 struct Vertex {
 	float position[3];
 	float normal[3];
+	float uv[2];
 };
 
 // параллелепипед с центром в (0, 0, 0) - единичный куб, потом растянем масштабом
@@ -56,6 +59,8 @@ void generateBox() {
 			vertex.normal[0] = n.x;
 			vertex.normal[1] = n.y;
 			vertex.normal[2] = n.z;
+			vertex.uv[0] = (su[c] + 1.0f) * 0.5f;
+			vertex.uv[1] = (1.0f - sv[c]) * 0.5f;
 		}
 
 		const uint16_t base = static_cast<uint16_t>(f * 4);
@@ -85,10 +90,16 @@ bool createPipeline() {
 		.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
 	};
 
+	constexpr VkDescriptorSetLayoutBinding model_bindings[4] = {
+		{.binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, .descriptorCount = 1,
+		 .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT},
+		{.binding = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT},
+		{.binding = 2, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT},
+		{.binding = 3, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT},
+	};
 	const VkDescriptorSetLayoutCreateInfo set_layout_info = {
 		.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-		.bindingCount = 1,
-		.pBindings = &ubo_binding,
+		.bindingCount = 4, .pBindings = model_bindings,
 	};
 
 	// binding 0 - uniform-буфер, binding 1 и 2 - storage-буферы с точечным и прожекторными источниками
@@ -128,10 +139,12 @@ bool createPipeline() {
 
 	const VkDescriptorSetLayout set_layouts[2] = {scene_set_layout, model_set_layout};
 
+	constexpr VkPushConstantRange push_range{.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT, .offset = 0, .size = 8};
 	const VkPipelineLayoutCreateInfo pipeline_layout_info = {
 		.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
 		.setLayoutCount = 2,
 		.pSetLayouts = set_layouts,
+		.pushConstantRangeCount = 1, .pPushConstantRanges = &push_range,
 	};
 
 	if (vkCreatePipelineLayout(context.device, &pipeline_layout_info, nullptr,
@@ -167,7 +180,7 @@ bool createPipeline() {
 		.inputRate = VK_VERTEX_INPUT_RATE_VERTEX,
 	};
 
-	constexpr VkVertexInputAttributeDescription vertex_attributes[2] = {
+	constexpr VkVertexInputAttributeDescription vertex_attributes[3] = {
 		{
 			.location = 0,
 			.binding = 0,
@@ -180,13 +193,14 @@ bool createPipeline() {
 			.format = VK_FORMAT_R32G32B32_SFLOAT,
 			.offset = offsetof(Vertex, normal),
 		},
+		{.location = 2, .binding = 0, .format = VK_FORMAT_R32G32_SFLOAT, .offset = offsetof(Vertex, uv)},
 	};
 
 	const VkPipelineVertexInputStateCreateInfo vertex_input = {
 		.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
 		.vertexBindingDescriptionCount = 1,
 		.pVertexBindingDescriptions = &vertex_binding,
-		.vertexAttributeDescriptionCount = 2,
+		.vertexAttributeDescriptionCount = 3,
 		.pVertexAttributeDescriptions = vertex_attributes,
 	};
 
@@ -296,6 +310,7 @@ struct ModelData {
 	glm::mat4 normal_matrix;
 	glm::vec4 albedo;
 	glm::vec4 specular;
+	glm::vec4 emissive_settings;
 };
 
 // точечный источник света
@@ -323,7 +338,7 @@ struct SpotLightData {
 	glm::vec4 cone; // x - косинус внутреннего угла, y - косинус внешнего угла
 };
 
-// один параллелепипед на сцене, у каждого объекта свой буфер и свой дескрипторный набор
+// один параллелепипед на сцене; данные моделей находятся в общем динамическом буфере
 struct Object {
 	glm::vec3 position{0.0f, 0.0f, 0.0f};
 	glm::vec3 rotation{0.0f, 0.0f, 0.0f}; // углы поворота вокруг осей X, Y, Z в градусах
@@ -331,6 +346,7 @@ struct Object {
 	glm::vec4 albedo{1.0f, 1.0f, 1.0f, 1.0f}; // основной цвет материала
 	glm::vec3 specular_color{1.0f, 1.0f, 1.0f}; // цвет блика
 	float shininess = 32.0f; // чем больше, тем меньше и резче блик
+	float emissive_intensity = 1.0f;
 
 	int slot = 0; // номер стартового места на сцене, чтобы объекты не накладывались
 
@@ -346,14 +362,16 @@ struct Object {
 	glm::vec3 anim_position{0.0f, 0.0f, 0.0f};
 	glm::vec3 anim_rotation{0.0f, 0.0f, 0.0f};
 
-	graphics::Buffer uniform_buffer;
-	VkDescriptorSet descriptor_set = VK_NULL_HANDLE;
+	int material = 0;
+	int texture_effect = 0;
 };
 
 constexpr uint32_t max_objects = 8;
 
 VkDescriptorPool descriptor_pool = VK_NULL_HANDLE;
 
+graphics::Buffer model_buffer;
+VkDeviceSize model_stride = 0;
 graphics::Buffer scene_buffer;
 VkDescriptorSet scene_descriptor_set = VK_NULL_HANDLE;
 
@@ -652,8 +670,8 @@ bool createVisualization() {
 constexpr uint32_t plane_count = 3;
 
 struct Plane {
-	graphics::Buffer uniform_buffer;
-	VkDescriptorSet descriptor_set = VK_NULL_HANDLE;
+	ModelData data;
+	VkDescriptorSet material = VK_NULL_HANDLE;
 };
 
 std::vector<Plane> planes;
@@ -706,19 +724,11 @@ bool createObject(const Object& initial) {
 		return false;
 	}
 
-	Object object = initial;
-
-	// у каждого объекта свой буфер с данными модели и свой набор дескрипторов
-	if (!createUniformSet(model_set_layout, sizeof(ModelData),
-	                      object.uniform_buffer, object.descriptor_set)) {
-		return false;
-	}
-
-	objects.push_back(object);
+	objects.push_back(initial);
 	return true;
 }
 
-// добавляет ещё один параллелепипед (со своим буфером и своим дескрипторным набором)
+// добавляет ещё один параллелепипед
 bool addNewObject() {
 	// палитра, чтобы новые объекты отличались цветом
 	static const glm::vec4 palette[max_objects] = {
@@ -767,38 +777,35 @@ bool addNewObject() {
 }
 
 void removeObject(size_t index) {
-	auto& context = graphics::internal::context;
-
-	// дожидаемся, пока видеокарта закончит работу
-	vkQueueWaitIdle(context.graphics_queue);
-
-	Object& object = objects[index];
-	vkFreeDescriptorSets(context.device, descriptor_pool, 1, &object.descriptor_set);
-	graphics::destroyBuffer(object.uniform_buffer);
-
 	objects.erase(objects.begin() + static_cast<std::ptrdiff_t>(index));
 }
 
 bool createScene() {
 	auto& context = graphics::internal::context;
 
-	constexpr VkDescriptorPoolSize pool_sizes[2] = {
-		{ .type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = max_objects + plane_count + 1 },
-		{ .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 2 },
+	constexpr uint32_t max_materials = 128;
+	constexpr VkDescriptorPoolSize pool_sizes[4] = {
+		{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1},
+		{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2},
+		{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, max_materials},
+		{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, max_materials * 3},
 	};
-
 	const VkDescriptorPoolCreateInfo pool_info = {
 		.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-		.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT,
-		.maxSets = max_objects + plane_count + 1,
-		.poolSizeCount = 2,
-		.pPoolSizes = pool_sizes,
+		.maxSets = max_materials + 1, .poolSizeCount = 4, .pPoolSizes = pool_sizes,
 	};
 
 	if (vkCreateDescriptorPool(context.device, &pool_info, nullptr, &descriptor_pool) != VK_SUCCESS) {
 		std::cerr << "Failed to create descriptor pool\n";
 		return false;
 	}
+
+	VkPhysicalDeviceProperties properties;
+	vkGetPhysicalDeviceProperties(context.physical_device, &properties);
+	const VkDeviceSize alignment = properties.limits.minUniformBufferOffsetAlignment;
+	model_stride = (sizeof(ModelData) + alignment - 1) / alignment * alignment;
+	if (!graphics::createBuffer(model_stride * (max_objects + plane_count), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, model_buffer)) return false;
+	if (!materials::initialize(descriptor_pool, model_set_layout, model_buffer, sizeof(ModelData))) return false;
 
 	// набор дескрипторов сцены
 	if (!createUniformSet(scene_set_layout, sizeof(SceneData), scene_buffer, scene_descriptor_set)) {
@@ -855,44 +862,48 @@ bool createScene() {
 // создаёт прямоугольник и три его экземпляра: пол и две стены
 bool createRoom() {
 	constexpr Vertex quad_vertices[4] = {
-		{{-0.5f, -0.5f, 0.0f}, {0.0f, 0.0f, 1.0f}},
-		{{ 0.5f, -0.5f, 0.0f}, {0.0f, 0.0f, 1.0f}},
-		{{ 0.5f,  0.5f, 0.0f}, {0.0f, 0.0f, 1.0f}},
-		{{-0.5f,  0.5f, 0.0f}, {0.0f, 0.0f, 1.0f}},
+		{{-0.5f, -0.5f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 1.0f}},
+		{{ 0.5f, -0.5f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 1.0f}},
+		{{ 0.5f,  0.5f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f}},
+		{{-0.5f,  0.5f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f}},
 	};
 	constexpr uint16_t quad_indices[6] = {0, 1, 2, 0, 2, 3};
 
-	if (!graphics::createBuffer(sizeof(quad_vertices), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+	if (!graphics::createDeviceBuffer(quad_vertices, sizeof(quad_vertices), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
 								quad_vertex_buffer)) {
 		return false;
 	}
-	graphics::uploadBuffer(quad_vertex_buffer, quad_vertices, sizeof(quad_vertices));
 
-	if (!graphics::createBuffer(sizeof(quad_indices), VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+	if (!graphics::createDeviceBuffer(quad_indices, sizeof(quad_indices), VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
 								quad_index_buffer)) {
 		return false;
 	}
-	graphics::uploadBuffer(quad_index_buffer, quad_indices, sizeof(quad_indices));
 
 	struct PlaneInfo {
 		glm::vec3 position;
 		glm::vec3 rotation;
 		glm::vec2 size;
-		glm::vec3 albedo;
+		const char* material;
 	};
 	const PlaneInfo infos[plane_count] = {
 		// пол: поворот вокруг X, нормаль смотрит вверх (+Y)
-		{{0.0f, -3.5f, -4.0f}, {-90.0f, 0.0f, 0.0f}, {20.0f, 20.0f}, {0.55f, 0.55f, 0.60f}},
+		{{0.0f, -3.5f, -4.0f}, {-90.0f, 0.0f, 0.0f}, {20.0f, 20.0f}, "poliigon_grass_patchy_ground"},
 		// задняя стена: без поворота, нормаль смотрит к камере (+Z)
-		{{0.0f, 1.5f, -10.0f}, {0.0f, 0.0f, 0.0f}, {20.0f, 10.0f}, {0.75f, 0.70f, 0.65f}},
+		{{0.0f, 1.5f, -10.0f}, {0.0f, 0.0f, 0.0f}, {20.0f, 10.0f}, "poliigon_building_facade"},
 		// левая стена: поворот вокруг Y, нормаль смотрит вправо (+X)
-		{{-10.0f, 1.5f, -4.0f}, {0.0f, 90.0f, 0.0f}, {20.0f, 10.0f}, {0.65f, 0.70f, 0.80f}},
+		{{-10.0f, 1.5f, -4.0f}, {0.0f, 90.0f, 0.0f}, {20.0f, 10.0f}, "poliigon_building_facade"},
 	};
 
 	for (const PlaneInfo& info : infos) {
 		Plane plane;
-		if (!createUniformSet(model_set_layout, sizeof(ModelData),
-							  plane.uniform_buffer, plane.descriptor_set)) {
+		for (const auto& material : materials::all) {
+			if (material.name == info.material) {
+				plane.material = material.descriptor_set;
+				break;
+			}
+		}
+		if (plane.material == VK_NULL_HANDLE) {
+			std::cerr << "Missing room material: " << info.material << '\n';
 			return false;
 		}
 
@@ -904,13 +915,13 @@ bool createRoom() {
 		model = glm::rotate(model, glm::radians(info.rotation.z), glm::vec3(0.0f, 0.0f, 1.0f));
 		model = glm::scale(model, glm::vec3(info.size.x, info.size.y, 1.0f));
 
-		const ModelData data = {
+		plane.data = {
 			.model = model,
 			.normal_matrix = glm::mat4(glm::transpose(glm::inverse(glm::mat3(model)))),
-			.albedo = glm::vec4(info.albedo, 1.0f),
+			.albedo = glm::vec4(1.0f),
 			.specular = glm::vec4(0.2f, 0.2f, 0.2f, 16.0f),
+			.emissive_settings = glm::vec4(1.0f, 0.0f, 0.0f, 0.0f),
 		};
-		graphics::uploadBuffer(plane.uniform_buffer, &data, sizeof(data));
 
 		planes.push_back(plane);
 	}
@@ -923,31 +934,35 @@ bool createRoom() {
 bool initialize() {
 	generateBox();
 
-	if (!graphics::createBuffer(sizeof(box_vertices), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+	if (!graphics::createDeviceBuffer(box_vertices, sizeof(box_vertices), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
 	                            vertex_buffer)) {
+		shutdown();
 		return false;
 	}
-	graphics::uploadBuffer(vertex_buffer, box_vertices, sizeof(box_vertices));
 
-	if (!graphics::createBuffer(sizeof(box_indices), VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+	if (!graphics::createDeviceBuffer(box_indices, sizeof(box_indices), VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
 	                            index_buffer)) {
+		shutdown();
 		return false;
 	}
-	graphics::uploadBuffer(index_buffer, box_indices, sizeof(box_indices));
 
 	if (!createPipeline()) {
+		shutdown();
 		return false;
 	}
 
 	if (!createScene()) {
+		shutdown();
 		return false;
 	}
 
 	if (!createRoom()) {
+		shutdown();
 		return false;
 	}
 
 	if (!createVisualization()) {
+		shutdown();
 		return false;
 	}
 
@@ -958,14 +973,10 @@ void shutdown() {
 	auto& context = graphics::internal::context;
 	vkQueueWaitIdle(context.graphics_queue);
 
-	for (auto& object : objects) {
-		graphics::destroyBuffer(object.uniform_buffer);
-	}
 	objects.clear();
-	for (auto& plane : planes) {
-		graphics::destroyBuffer(plane.uniform_buffer);
-	}
 	planes.clear();
+	materials::shutdown();
+	graphics::destroyBuffer(model_buffer);
 	graphics::destroyBuffer(quad_index_buffer);
 	graphics::destroyBuffer(quad_vertex_buffer);
 	graphics::destroyBuffer(spot_light_buffer);
@@ -1157,8 +1168,18 @@ void update(double time) {
 	}
 
 	if (ImGui::CollapsingHeader("Material", ImGuiTreeNodeFlags_DefaultOpen)) {
-		ImGui::ColorEdit3("Albedo", &object.albedo.x);
+		if (ImGui::BeginCombo("Texture", materials::all[object.material].name.c_str())) {
+			for (int i = 0; i < static_cast<int>(materials::all.size()); ++i) {
+				if (ImGui::Selectable(materials::all[i].name.c_str(), object.material == i)) object.material = i;
+				if (object.material == i) ImGui::SetItemDefaultFocus();
+			}
+			ImGui::EndCombo();
+		}
+		const char* texture_effects[] = {"None", "Red-cyan", "Black hole"};
+		ImGui::Combo("Texture effect", &object.texture_effect, texture_effects, IM_ARRAYSIZE(texture_effects));
+		ImGui::ColorEdit3("Albedo tint", &object.albedo.x);
 		ImGui::ColorEdit3("Specular color", &object.specular_color.x);
+		ImGui::SliderFloat("Emissive intensity", &object.emissive_intensity, 0.0f, 10.0f);
 		ImGui::SliderFloat("Shininess", &object.shininess, 1.0f, 256.0f, "%.1f",
 						   ImGuiSliderFlags_Logarithmic);
 	}
@@ -1309,16 +1330,23 @@ void render(const graphics::internal::FrameData& fd) {
 	}
 
 	// данные каждой модели
-	for (auto& object : objects) {
+	for (size_t i = 0; i < objects.size(); ++i) {
+		const auto& object = objects[i];
 		const glm::mat4 model = modelMatrix(object);
 		const ModelData data = {
 			.model = model,
 			.normal_matrix = glm::mat4(glm::transpose(glm::inverse(glm::mat3(model)))),
 			.albedo = object.albedo,
 			.specular = glm::vec4(object.specular_color, object.shininess),
+			.emissive_settings = glm::vec4(object.emissive_intensity, 0.0f, 0.0f, 0.0f),
 		};
-		graphics::uploadBuffer(object.uniform_buffer, &data, sizeof(data));
+		std::memcpy(static_cast<char*>(model_buffer.mapped) + i * model_stride, &data, sizeof(data));
 	}
+
+	for (size_t i = 0; i < planes.size(); ++i) {
+		std::memcpy(static_cast<char*>(model_buffer.mapped) + (max_objects + i) * model_stride, &planes[i].data, sizeof(ModelData));
+	}
+	vmaFlushAllocation(context.allocator, model_buffer.allocation, 0, VK_WHOLE_SIZE);
 
 	constexpr VkCommandBufferBeginInfo begin = {
 		.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
@@ -1364,22 +1392,28 @@ void render(const graphics::internal::FrameData& fd) {
 	vkCmdBindDescriptorSets(fd.command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
 	                        pipeline_layout, 0, 1, &scene_descriptor_set, 0, nullptr);
 
-	for (const auto& object : objects) {
-		// набор модели свой у каждого объекта
+	struct PushData { uint32_t effect; float time; };
+	for (size_t i = 0; i < objects.size(); ++i) {
+		const Object& object = objects[i];
+		const auto dynamic_offset = static_cast<uint32_t>(i * model_stride);
+		const VkDescriptorSet set = materials::all[object.material].descriptor_set;
 		vkCmdBindDescriptorSets(fd.command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-		                        pipeline_layout, 1, 1, &object.descriptor_set, 0, nullptr);
-		vkCmdDrawIndexed(fd.command_buffer, static_cast<uint32_t>(std::size(box_indices)),
-		                 1, 0, 0, 0);
+		                        pipeline_layout, 1, 1, &set, 1, &dynamic_offset);
+		const PushData push{static_cast<uint32_t>(object.texture_effect), static_cast<float>(animation_time)};
+		vkCmdPushConstants(fd.command_buffer, pipeline_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
+		vkCmdDrawIndexed(fd.command_buffer, static_cast<uint32_t>(std::size(box_indices)), 1, 0, 0, 0);
 	}
 
-	// пол и стены
 	if (show_room) {
 		vkCmdBindVertexBuffers(fd.command_buffer, 0, 1, &quad_vertex_buffer.buffer, &offset);
 		vkCmdBindIndexBuffer(fd.command_buffer, quad_index_buffer.buffer, 0, VK_INDEX_TYPE_UINT16);
-
-		for (const auto& plane : planes) {
+		const PushData push{0, 0.0f};
+		vkCmdPushConstants(fd.command_buffer, pipeline_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
+		for (size_t i = 0; i < planes.size(); ++i) {
+			const auto dynamic_offset = static_cast<uint32_t>((max_objects + i) * model_stride);
+			const VkDescriptorSet set = planes[i].material;
 			vkCmdBindDescriptorSets(fd.command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-									pipeline_layout, 1, 1, &plane.descriptor_set, 0, nullptr);
+			                        pipeline_layout, 1, 1, &set, 1, &dynamic_offset);
 			vkCmdDrawIndexed(fd.command_buffer, 6, 1, 0, 0, 0);
 		}
 	}
