@@ -12,6 +12,8 @@ layout(set = 0, binding = 0) uniform SceneData {
 	vec4 light_color;
 	vec4 ambient;
 	ivec4 light_counts;
+	mat4 sun_view_projection;
+	ivec4 local_shadow_layout;
 } scene;
 
 layout(set = 1, binding = 0) uniform ModelData {
