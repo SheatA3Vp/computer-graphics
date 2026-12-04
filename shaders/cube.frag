@@ -90,6 +90,11 @@ int pointShadowFace(vec3 direction) {
 	return direction.z >= 0.0 ? 4 : 5;
 }
 
+float fadeShadow(float visibility, float distance_to_light) {
+	float fade = smoothstep(4.0, 30.0, distance_to_light);
+	return mix(visibility, 1.0, fade);
+}
+
 vec3 blinnPhong(vec3 N, vec3 V, vec3 L, vec3 radiance, vec3 albedo, vec3 specular_map_color) {
 	vec3 H = normalize(L + V);
 
@@ -156,6 +161,7 @@ void main() {
 			int face = pointShadowFace(-to_light);
 			visibility = shadowVisibility(local_shadow_map, point_lights.lights[i].shadow_views[face],
 			                              shadow_tile + face);
+			visibility = fadeShadow(visibility, sqrt(dist2));
 		}
 		float attenuation = 1.0 / dist2;
 		vec4 color = point_lights.lights[i].color;
@@ -176,7 +182,8 @@ void main() {
 		float spot = clamp((cos_theta - cos_outer) / max(cos_inner - cos_outer, 0.0001), 0.0, 1.0);
 		int shadow_tile = spot_lights.lights[i].shadow.x;
 		if (shadow_tile >= 0 && spot > 0.0 && dot(N, Ls) > 0.0) {
-			spot *= shadowVisibility(local_shadow_map, spot_lights.lights[i].shadow_view_projection, shadow_tile);
+			float visibility = shadowVisibility(local_shadow_map, spot_lights.lights[i].shadow_view_projection, shadow_tile);
+			spot *= fadeShadow(visibility, sqrt(dist2));
 		}
 
 		float attenuation = 1.0 / dist2;
