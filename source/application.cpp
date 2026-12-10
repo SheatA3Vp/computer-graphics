@@ -16,7 +16,6 @@
 
 #include "graphics.hpp"
 #include "materials.hpp"
-#include <cstring>
 
 namespace application {
 
@@ -66,7 +65,7 @@ void generateBox() {
 			vertex.uv[1] = (1.0f - sv[c]) * 0.5f;
 		}
 
-		const uint16_t base = static_cast<uint16_t>(f * 4);
+		const auto base = static_cast<uint16_t>(f * 4);
 		constexpr uint16_t quad[6] = {0, 1, 2, 0, 2, 3};
 		for (int i = 0; i < 6; ++i) {
 			box_indices[f * 6 + i] = static_cast<uint16_t>(base + quad[i]);
@@ -88,8 +87,8 @@ VkSampler shadow_sampler = VK_NULL_HANDLE;
 
 struct ShadowMap {
 	graphics::Texture depth;
-	VkExtent2D extent;
-	VkExtent2D tile_extent;
+	VkExtent2D extent{};
+	VkExtent2D tile_extent{};
 	bool readable = false;
 };
 
@@ -607,7 +606,7 @@ glm::vec3 safeNormalize(const glm::vec3& v) {
 	if (glm::length(v) > 1e-4f) {
 		return glm::normalize(v);
 	}
-	return glm::vec3(0.0f, -1.0f, 0.0f);
+	return {0.0f, -1.0f, 0.0f};
 }
 
 void addMarker(const glm::vec3& center, float size, const glm::vec3& color) {

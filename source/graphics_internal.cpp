@@ -60,7 +60,7 @@ VkCommandBuffer vk_imgui_command_buffer;
 
 VkFormat selectDepthFormat(VkPhysicalDevice physical_device) {
 	// Prefer the original format and preserve stencil support in the fallback.
-	const VkFormat candidates[] = {
+	constexpr VkFormat candidates[] = {
 		VK_FORMAT_D24_UNORM_S8_UINT,
 		VK_FORMAT_D32_SFLOAT_S8_UINT,
 	};
@@ -77,7 +77,7 @@ VkFormat selectDepthFormat(VkPhysicalDevice physical_device) {
 }
 
 bool initializeImGUI() {
-	const VkDescriptorPoolSize descriptor_pool_sizes[] = {
+	constexpr VkDescriptorPoolSize descriptor_pool_sizes[] = {
 		{
 			.type = VK_DESCRIPTOR_TYPE_SAMPLER,
 			.descriptorCount = IMGUI_IMPL_VULKAN_MINIMUM_SAMPLER_POOL_SIZE,
@@ -91,8 +91,8 @@ bool initializeImGUI() {
 	const VkDescriptorPoolCreateInfo descriptor_pool = {
 		.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
 		.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT,
-		.maxSets = uint32_t(vk_swapchain_images.size()),
-		.poolSizeCount = sizeof(descriptor_pool_sizes) / sizeof(descriptor_pool_sizes[0]),
+		.maxSets = static_cast<uint32_t>(vk_swapchain_images.size()),
+		.poolSizeCount = std::size(descriptor_pool_sizes),
 		.pPoolSizes = descriptor_pool_sizes,
 	};
 
@@ -113,7 +113,7 @@ bool initializeImGUI() {
 		.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
 	};
 
-	const VkAttachmentReference render_pass_attachment_ref = {
+	constexpr VkAttachmentReference render_pass_attachment_ref = {
 		.attachment = 0,
 		.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
 	};
@@ -124,7 +124,7 @@ bool initializeImGUI() {
 		.pColorAttachments = &render_pass_attachment_ref,
 	};
 
-	const VkSubpassDependency render_pass_dependency = {
+	constexpr VkSubpassDependency render_pass_dependency = {
 		.srcSubpass = VK_SUBPASS_EXTERNAL,
 		.dstSubpass = 0,
 		.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
@@ -151,7 +151,7 @@ bool initializeImGUI() {
 		return false;
 	}
 
-	const uint32_t swapchain_images_count = uint32_t(vk_swapchain_images.size());
+	const auto swapchain_images_count = static_cast<uint32_t>(vk_swapchain_images.size());
 
 	vk_imgui_framebuffers.resize(swapchain_images_count);
 
@@ -220,7 +220,7 @@ bool initializeImGUI() {
 void drawImGUI() {
 	vkResetCommandBuffer(vk_imgui_command_buffer, 0);
 
-	const VkCommandBufferBeginInfo command_buffer_begin = {
+	constexpr VkCommandBufferBeginInfo command_buffer_begin = {
 		.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
 		.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
 	};
@@ -296,7 +296,7 @@ bool rebuildSwapchain(uint32_t width, uint32_t height) {
 		.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
 	};
 
-	const VmaAllocationCreateInfo depth_buffer_allocation = {
+	constexpr VmaAllocationCreateInfo depth_buffer_allocation = {
 		.usage = VMA_MEMORY_USAGE_AUTO,
 	};
 
@@ -327,7 +327,7 @@ bool rebuildSwapchain(uint32_t width, uint32_t height) {
 		return false;
 	}
 
-	const uint32_t swapchain_images_count = uint32_t(vk_swapchain_images.size());
+	const auto swapchain_images_count = static_cast<uint32_t>(vk_swapchain_images.size());
 
 	VkImageView framebuffer_attachments[] = {
 		VK_NULL_HANDLE,
@@ -337,7 +337,7 @@ bool rebuildSwapchain(uint32_t width, uint32_t height) {
 	const VkFramebufferCreateInfo framebuffer = {
 		.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
 		.renderPass = context.render_pass,
-		.attachmentCount = sizeof(framebuffer_attachments) / sizeof(framebuffer_attachments[0]),
+		.attachmentCount = std::size(framebuffer_attachments),
 		.pAttachments = framebuffer_attachments,
 		.width = context.swapchain_extent.width,
 		.height = context.swapchain_extent.height,
@@ -426,7 +426,7 @@ bool initialize(GLFWwindow* const window) {
 		return false;
 	}
 
-	auto vkb_physical_device = pds_result.value();
+	const auto& vkb_physical_device = pds_result.value();
 
 	vk_depth_buffer_format = selectDepthFormat(vkb_physical_device.physical_device);
 	if (vk_depth_buffer_format == VK_FORMAT_UNDEFINED) {
@@ -442,7 +442,7 @@ bool initialize(GLFWwindow* const window) {
 		return false;
 	}
 
-	auto vkb_device = db_result.value();
+	const auto& vkb_device = db_result.value();
 
 	context.physical_device = vkb_device.physical_device;
 	context.device = vkb_device.device;
@@ -493,7 +493,7 @@ bool initialize(GLFWwindow* const window) {
 	vk_swapchain_image_views = vkb_swapchain.get_image_views().value();
 	vk_swapchain_current_image = UINT32_MAX;
 
-	const uint32_t swapchain_images_count = uint32_t(vk_swapchain_images.size());
+	const auto swapchain_images_count = static_cast<uint32_t>(vk_swapchain_images.size());
 
 	const VkImageCreateInfo depth_buffer = {
 		.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
@@ -509,7 +509,7 @@ bool initialize(GLFWwindow* const window) {
 		.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
 	};
 
-	const VmaAllocationCreateInfo depth_buffer_allocation = {
+	constexpr VmaAllocationCreateInfo depth_buffer_allocation = {
 		.usage = VMA_MEMORY_USAGE_AUTO,
 	};
 
@@ -563,12 +563,12 @@ bool initialize(GLFWwindow* const window) {
 		},
 	};
 
-	const VkAttachmentReference render_pass_color_attachment = {
+	constexpr VkAttachmentReference render_pass_color_attachment = {
 		.attachment = 0,
 		.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
 	};
 
-	const VkAttachmentReference render_pass_depth_attachment = {
+	constexpr VkAttachmentReference render_pass_depth_attachment = {
 		.attachment = 1,
 		.layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
 	};
@@ -594,7 +594,7 @@ bool initialize(GLFWwindow* const window) {
 	};
 	const VkRenderPassCreateInfo render_pass = {
 		.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
-		.attachmentCount = sizeof(render_pass_attachments) / sizeof(render_pass_attachments[0]),
+		.attachmentCount = std::size(render_pass_attachments),
 		.pAttachments = render_pass_attachments,
 		.subpassCount = 1,
 		.pSubpasses = &render_pass_subpass,
@@ -615,7 +615,7 @@ bool initialize(GLFWwindow* const window) {
 	const VkFramebufferCreateInfo framebuffer = {
 		.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
 		.renderPass = context.render_pass,
-		.attachmentCount = sizeof(framebuffer_attachments) / sizeof(framebuffer_attachments[0]),
+		.attachmentCount = std::size(framebuffer_attachments),
 		.pAttachments = framebuffer_attachments,
 		.width = context.swapchain_extent.width,
 		.height = context.swapchain_extent.height,
@@ -634,9 +634,9 @@ bool initialize(GLFWwindow* const window) {
 		}
 	}
 
-	const VkSemaphoreCreateInfo semaphore = { VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
+	constexpr VkSemaphoreCreateInfo semaphore = { VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
 
-	const VkFenceCreateInfo fence = {
+	constexpr VkFenceCreateInfo fence = {
 		.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
 		.flags = VK_FENCE_CREATE_SIGNALED_BIT,
 	};
@@ -651,7 +651,7 @@ bool initialize(GLFWwindow* const window) {
 		}
 	}
 
-	if (vkCreateSemaphore(context.device, &semaphore, NULL,
+	if (vkCreateSemaphore(context.device, &semaphore, nullptr,
 						  &vk_semaphore_image_available) != VK_SUCCESS) {
 		std::cerr << "Failed to create Vulkan semaphore for available image\n";
 		return false;
@@ -699,8 +699,8 @@ void shutdown() {
 	ImGui_ImplVulkan_Shutdown();
 
 	vkDestroyCommandPool(context.device, vk_imgui_command_pool, nullptr);
-	for (size_t i = 0, n = vk_imgui_framebuffers.size(); i < n; ++i) {
-		vkDestroyFramebuffer(context.device, vk_imgui_framebuffers[i], nullptr);
+	for (const auto & vk_imgui_framebuffer : vk_imgui_framebuffers) {
+		vkDestroyFramebuffer(context.device, vk_imgui_framebuffer, nullptr);
 	}
 	vkDestroyRenderPass(context.device, vk_imgui_render_pass, nullptr);
 	vkDestroyDescriptorPool(context.device, vk_imgui_descriptor_pool, nullptr);
@@ -779,7 +779,7 @@ retry_acquire:
 void submitAndPresent() {
 	drawImGUI();
 
-	const VkPipelineStageFlags stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+	constexpr VkPipelineStageFlags stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
 	const VkCommandBuffer command_buffers[] = {
 		vk_command_buffer,
 		vk_imgui_command_buffer,
@@ -790,7 +790,7 @@ void submitAndPresent() {
 		.waitSemaphoreCount = 1,
 		.pWaitSemaphores = &vk_semaphore_image_available,
 		.pWaitDstStageMask = &stage,
-		.commandBufferCount = sizeof(command_buffers) / sizeof(command_buffers[0]),
+		.commandBufferCount = std::size(command_buffers),
 		.pCommandBuffers = command_buffers,
 		.signalSemaphoreCount = 1,
 		.pSignalSemaphores = &vk_semaphores_image_finished[vk_swapchain_current_image],

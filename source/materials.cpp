@@ -32,9 +32,9 @@ bool load(const fs::path& path, VkFormat format, graphics::Texture& texture) {
 
 bool initialize(VkDescriptorPool pool, VkDescriptorSetLayout layout, const graphics::Buffer& models, VkDeviceSize model_size) {
 	auto& c = graphics::internal::context;
-	const unsigned char pixel[4] = {0, 0, 0, 255};
+	constexpr unsigned char pixel[4] = {0, 0, 0, 255};
 	if (!graphics::createTexture(pixel, 1, 1, VK_FORMAT_R8G8B8A8_UNORM, black)) return false;
-	const VkSamplerCreateInfo sampler_info{.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+	constexpr VkSamplerCreateInfo sampler_info{.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
 		.magFilter = VK_FILTER_LINEAR, .minFilter = VK_FILTER_LINEAR, .mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
 		.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT, .addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT,
 		.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT, .maxLod = 0.0f};
@@ -46,7 +46,7 @@ bool initialize(VkDescriptorPool pool, VkDescriptorSetLayout layout, const graph
 		if (entry.is_regular_file() && entry.path().filename().string().ends_with("_albedo.png")) files.push_back(entry.path());
 	}
 	if (ec) { std::cerr << "Cannot read textures directory: " << ec.message() << '\n'; return false; }
-	std::sort(files.begin(), files.end());
+	std::ranges::sort(files);
 	if (files.empty()) { std::cerr << "No textures/*_albedo.png found (working directory must be project root)\n"; return false; }
 	for (const auto& path : files) {
 		all.emplace_back();

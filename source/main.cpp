@@ -1,6 +1,3 @@
-#include <cstdint>
-#include <climits>
-
 #include <iostream>
 
 #include <vulkan/vulkan.h>

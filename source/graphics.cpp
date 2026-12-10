@@ -2,7 +2,6 @@
 
 #include <functional>
 
-#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <vector>
@@ -19,7 +18,7 @@ bool createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, Buffer& out) {
 		.sharingMode = VK_SHARING_MODE_EXCLUSIVE,
 	};
 
-	const VmaAllocationCreateInfo allocation_info = {
+	constexpr VmaAllocationCreateInfo allocation_info = {
 		.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
 		         VMA_ALLOCATION_CREATE_MAPPED_BIT,
 		.usage = VMA_MEMORY_USAGE_AUTO,
@@ -88,7 +87,7 @@ bool submitCopy(const std::function<void(VkCommandBuffer)>& record) {
 		.commandPool = pool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1};
 	bool ok = vkAllocateCommandBuffers(c.device, &alloc, &command) == VK_SUCCESS;
 	if (ok) {
-		const VkCommandBufferBeginInfo begin{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+		constexpr VkCommandBufferBeginInfo begin{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
 			.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
 		ok = vkBeginCommandBuffer(command, &begin) == VK_SUCCESS;
 		if (ok) {
@@ -114,7 +113,7 @@ bool createDeviceBuffer(const void* data, VkDeviceSize size, VkBufferUsageFlags 
 	uploadBuffer(staging, data, static_cast<size_t>(size));
 	const VkBufferCreateInfo info{.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = size,
 		.usage = usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
-	const VmaAllocationCreateInfo allocation{.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
+	constexpr VmaAllocationCreateInfo allocation{.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
 	bool ok = vmaCreateBuffer(internal::context.allocator, &info, &allocation, &out.buffer, &out.allocation, nullptr) == VK_SUCCESS;
 	if (ok) {
 		out.size = size;
@@ -146,7 +145,7 @@ bool createTexture(const unsigned char* pixels, uint32_t width, uint32_t height,
 		.mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
 		.tiling = VK_IMAGE_TILING_OPTIMAL, .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
 		.sharingMode = VK_SHARING_MODE_EXCLUSIVE, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
-	const VmaAllocationCreateInfo allocation{.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
+	constexpr VmaAllocationCreateInfo allocation{.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
 	bool ok = vmaCreateImage(c.allocator, &info, &allocation, &out.image, &out.allocation, nullptr) == VK_SUCCESS;
 	if (ok) ok = submitCopy([&](VkCommandBuffer cmd) {
 		VkImageMemoryBarrier barrier{.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
